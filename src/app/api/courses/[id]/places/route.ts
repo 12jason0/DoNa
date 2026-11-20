@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
+import { withApprovedTips } from "@/lib/tipPipeline";
 import { getCourseWarnings } from "@/lib/contentRules";
 import prisma from "@/lib/db";
 import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
@@ -142,6 +144,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             return NextResponse.json({ error: "course_id, place_id, order_index는 필수입니다." }, { status: 400 });
         }
 
+        const clean = (v: unknown) => (v != null && String(v).trim() ? String(v).trim() : null);
+        // 이 장소의 승인 팁(place_tips)을 body 팁 뒤에 붙임 — 승인 뒤에 코스에 넣은 장소도 팁이 보이게
+        const { data: tipCols } = await withApprovedTips(Number(place_id), {
+            tips: clean(tips),
+            tips_en: clean(tips_en),
+            tips_ja: clean(tips_ja),
+            tips_zh: clean(tips_zh),
+        });
+
         const created = await (prisma as any).coursePlace.create({
             data: {
                 course_id,
@@ -151,12 +162,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
                 order_in_segment: order_in_segment !== undefined && order_in_segment !== null ? Number(order_in_segment) : null,
                 estimated_duration: typeof estimated_duration === "number" ? estimated_duration : null,
                 recommended_time: recommended_time || null,
-                tips: tips && String(tips).trim() ? String(tips).trim() : null,
-                tips_en: tips_en !== undefined && tips_en != null && String(tips_en).trim() ? String(tips_en).trim() : null,
-                tips_ja: tips_ja !== undefined && tips_ja != null && String(tips_ja).trim() ? String(tips_ja).trim() : null,
-                tips_zh: tips_zh !== undefined && tips_zh != null && String(tips_zh).trim() ? String(tips_zh).trim() : null,
+                ...tipCols,
             },
         });
+        (revalidateTag as Function)("course-detail");
 
         return NextResponse.json({ success: true, course_place: created, warnings: await getCourseWarnings(prisma, course_id) }, { status: 201 });
     } catch (error) {

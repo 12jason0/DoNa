@@ -556,6 +556,49 @@ export async function approveTip(placeId: number, tip: { category: string; conte
     return { appliedCourses: updates.length, skippedCourses, tip: saved };
 }
 
+type CourseTipCols = { tips: string | null; tips_en: string | null; tips_ja: string | null; tips_zh: string | null };
+
+/**
+ * 장소의 승인 팁(place_tips, 승인 순) 중 코스 팁(tips)에 없는 것을 끝에 붙인 값. 기존 팁은 그대로 두고 뒤에 추가만.
+ * 번역 칸: 붙일 팁 전부에 그 언어 번역이 있을 때만 채움. 칸이 비어 있는데 한국어 팁이 이미 있으면 그대로 둠
+ * (비어 있어야 앱이 한국어 전체를 대신 보여줌 — 채우면 기존 한국어 팁이 그 언어에서 사라짐).
+ * added = 붙인 한국어 팁 (없으면 빈 배열 → 저장할 필요 없음)
+ */
+export async function withApprovedTips(placeId: number, cols: CourseTipCols) {
+    const tips = await prisma.placeTip.findMany({ where: { place_id: placeId }, orderBy: [{ approved_at: "asc" }, { id: "asc" }] });
+    const candIds = tips.flatMap((t) => (t.candidate_id ? [t.candidate_id] : []));
+    const official = new Set(
+        candIds.length
+            ? (await prisma.tipCandidate.findMany({ where: { id: { in: candIds }, status: "official" }, select: { id: true } })).map((c) => c.id)
+            : []
+    );
+    const koTips = parseTipsFromDb(cols.tips);
+    const fresh: typeof tips = [];
+    for (const t of tips) {
+        if ([...koTips, ...fresh].some((k) => sameText(k.content, t.content))) continue;
+        fresh.push(t);
+    }
+    const item = (t: (typeof tips)[number], content: string): TipItem => {
+        const category = ((TIP_CATEGORY_VALUES as readonly string[]).includes(t.category) ? t.category : "ETC") as TipCategory;
+        return { category, content, ...(t.candidate_id && official.has(t.candidate_id) ? { official: true } : {}) };
+    };
+    const add = (col: string | null, key: "content_en" | "content_ja" | "content_zh") => {
+        if (!fresh.length || fresh.some((t) => !t[key]?.trim())) return col;
+        if (!col?.trim() && koTips.length) return col;
+        return tipsToJson([...parseTipsFromDb(col), ...fresh.map((t) => item(t, t[key]!.trim()))]);
+    };
+    const added = fresh.map((t) => item(t, t.content));
+    return {
+        added,
+        data: {
+            tips: added.length ? tipsToJson([...koTips, ...added]) : cols.tips,
+            tips_en: add(cols.tips_en, "content_en"),
+            tips_ja: add(cols.tips_ja, "content_ja"),
+            tips_zh: add(cols.tips_zh, "content_zh"),
+        },
+    };
+}
+
 /** 같은 문장인지 (띄어쓰기 무시) */
 export const sameText = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
 

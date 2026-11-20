@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { checkConcepts, conceptList, getCourseWarnings } from "@/lib/contentRules";
 import { prisma } from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
@@ -281,6 +282,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             }
         }
 
+        (revalidateTag as Function)("course-detail");
         return NextResponse.json({ success: true, course: updated, warnings: await getCourseWarnings(prisma, courseId) });
     } catch (error: any) {
 
@@ -309,6 +311,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
             prisma.courseNotice.deleteMany({ where: { course_id: courseId } }),
         ]);
         await prisma.course.delete({ where: { id: courseId } });
+        (revalidateTag as Function)("course-detail");
         return NextResponse.json({ success: true });
     } catch (error: any) {
         captureApiError(error);

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { getCourseWarnings } from "@/lib/contentRules";
 import prisma from "@/lib/db";
 import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
@@ -113,6 +114,7 @@ export async function PATCH(
             },
         });
 
+        (revalidateTag as Function)("course-detail");
         return NextResponse.json({ success: true, course_place: updated, warnings: await getCourseWarnings(prisma, course_id) });
     } catch (error) {
 
@@ -166,6 +168,7 @@ export async function DELETE(
         await (prisma as any).coursePlace.delete({
             where: { id: course_place_id },
         });
+        (revalidateTag as Function)("course-detail");
 
         return NextResponse.json({ success: true });
     } catch (error) {
