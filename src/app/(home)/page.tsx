@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import HomeClient from "./HomeClient";
+import AreaLinks from "@/components/AreaLinks";
 import { notExpiredCourseWhere } from "@/lib/placePeriod";
 import prisma from "@/lib/db";
 import { unstable_cache } from "next/cache";
@@ -198,6 +199,7 @@ export default async function Page() {
             <Suspense fallback={<HomePlaceholder />}>
                 <HomeClient initialRecommendations={initialRecommendations} initialUserData={initialUserData} />
             </Suspense>
+            <AreaLinks />
         </>
     );
 }

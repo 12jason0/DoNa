@@ -192,16 +192,14 @@ const CourseCard = memo(
 
         return (
             <div className="block group relative cursor-pointer pb-3">
-                {/* 잠금 여부에 따른 레이어 (기존 로직 유지) */}
-                {course.isLocked ? (
-                    <div onClick={handleLockedClick} className="absolute inset-0 z-15 cursor-pointer" />
-                ) : (
-                    <Link
-                        href={`/courses/${course.id}`}
-                        prefetch={true}
-                        className="absolute inset-0 z-10"
-                    />
-                )}
+                {/* 잠긴 코스도 크롤러가 따라가도록 <a href>로 둠. 클릭은 handleLockedClick이 막고 로그인/이용권 모달 표시 */}
+                <Link
+                    href={`/courses/${course.id}`}
+                    prefetch={course.isLocked ? false : true}
+                    onClick={course.isLocked ? handleLockedClick : undefined}
+                    aria-label={translatedTitle || course.title}
+                    className={`absolute inset-0 ${course.isLocked ? "z-15" : "z-10"}`}
+                />
 
                 {/* 이미지 섹션 */}
                 <div className="relative w-full aspect-[4/3] rounded-[20px] overflow-hidden bg-gray-100 dark:bg-gray-800 mb-3 shadow-sm border border-gray-100 dark:border-transparent">

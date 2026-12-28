@@ -67,11 +67,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         }
 
         // 1. view_count 증가 (모든 사용자, 제외 계정 제외)
-        const updated = await prisma.course.update({
-            where: { id: courseId },
-            data: { view_count: { increment: 1 } },
-            select: { id: true, view_count: true },
-        });
+        // raw SQL: prisma.update는 @updatedAt까지 바꿔서 조회할 때마다 "수정일"(sitemap lastmod)이 오늘이 됨
+        const [updated] = await prisma.$queryRaw<{ view_count: number }[]>`
+            UPDATE courses SET view_count = view_count + 1 WHERE id = ${courseId} RETURNING view_count`;
+        if (!updated) return NextResponse.json({ success: false, error: "Course not found" }, { status: 404 });
         await defaultCache.set(dedupeKey, 1, VIEW_DEDUPE_MS);
 
         // 2. 로그인 사용자인 경우 user_interactions에도 기록

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { interleaveByGrade, MAX_LIST_COURSES } from "@/lib/courseListOrder";
 import { composeHotHero, getHotCourseIds } from "@/lib/hotCourses";
 import CoursesClient from "./CoursesClient";
+import AreaLinks from "@/components/AreaLinks";
 import { notExpiredCourseWhere } from "@/lib/placePeriod";
 import prisma from "@/lib/db";
 import { filterCoursesByImagePolicy, type CourseWithPlaces } from "@/lib/imagePolicy";
@@ -331,9 +332,12 @@ export default async function CoursesPage({
         initialHeroCourses.length > 0 ? initialHeroCourses : heroFromInitialCourses(initialCourses);
 
     return (
-        <Suspense fallback={<div className="min-h-screen bg-white" />}>
-            {/* 🟢 initialCourses, initialHeroCourses를 주입하여 클라이언트에서의 첫 로드를 생략 */}
-            <CoursesClient initialCourses={initialCourses} initialHeroCourses={heroCourses} />
-        </Suspense>
+        <>
+            <Suspense fallback={<div className="min-h-screen bg-white" />}>
+                {/* 🟢 initialCourses, initialHeroCourses를 주입하여 클라이언트에서의 첫 로드를 생략 */}
+                <CoursesClient initialCourses={initialCourses} initialHeroCourses={heroCourses} />
+            </Suspense>
+            <AreaLinks />
+        </>
     );
 }

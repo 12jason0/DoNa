@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
 
         const places = await (prisma as any).place.findMany({
             where: { google_place_id: { not: null } },
-            select: { id: true, name: true, address: true, google_place_id: true, place_status: true },
+            select: { id: true, name: true, address: true, google_place_id: true, place_status: true, updated_at: true },
         });
 
         const now = new Date();
@@ -119,7 +119,8 @@ export async function GET(req: NextRequest) {
 
             await (prisma as any).place.update({
                 where: { id: place.id },
-                data: { place_status: newStatus, status_checked_at: now },
+                // 상태가 그대로면 수정일 유지 (안 그러면 매주 모든 장소의 sitemap lastmod가 점검일이 됨)
+                data: { place_status: newStatus, status_checked_at: now, ...(newStatus === prevStatus && { updated_at: place.updated_at }) },
             });
             await sleep(DELAY_MS);
         }
