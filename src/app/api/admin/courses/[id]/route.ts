@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidateTag } from "next/cache";
+import { clearCourseCache } from "@/lib/detailCache";
 import { checkConcepts, conceptList, getCourseWarnings } from "@/lib/contentRules";
 import { prisma } from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
@@ -228,6 +228,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             },
         });
 
+        await clearCourseCache(courseId);
+
         // 코스 공개 시 제보자 알림
         if (isPublic === true) {
             const coursePlaces = await (prisma as any).coursePlace.findMany({
@@ -282,7 +284,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             }
         }
 
-        (revalidateTag as Function)("course-detail");
         return NextResponse.json({ success: true, course: updated, warnings: await getCourseWarnings(prisma, courseId) });
     } catch (error: any) {
 
@@ -303,6 +304,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
         if (!courseId || isNaN(courseId)) {
             return NextResponse.json({ error: "Invalid course ID" }, { status: 400 });
         }
+        await clearCourseCache(courseId); // 지운 뒤에는 어떤 장소가 들어 있었는지 알 수 없어서 먼저
         // ON DELETE RESTRICT FK 자식 테이블 먼저 삭제
         await Promise.all([
             prisma.coursePlace.deleteMany({ where: { course_id: courseId } }),
@@ -311,7 +313,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
             prisma.courseNotice.deleteMany({ where: { course_id: courseId } }),
         ]);
         await prisma.course.delete({ where: { id: courseId } });
-        (revalidateTag as Function)("course-detail");
         return NextResponse.json({ success: true });
     } catch (error: any) {
         captureApiError(error);

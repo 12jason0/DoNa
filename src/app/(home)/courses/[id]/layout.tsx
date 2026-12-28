@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import prisma from "@/lib/db";
+import { getCourse } from "./getCourse";
 
 /**
  * 코스 상세 세그먼트 공통 레이아웃 — 실제 UI는 `page.tsx` + `CourseDetailClient`
@@ -16,10 +16,6 @@ export default async function CoursesIdLayout({
 }) {
     const { id } = await params;
     const courseId = Number(id.startsWith("c-") ? id.replace("c-", "") : id);
-    const exists =
-        Number.isInteger(courseId) &&
-        courseId > 0 &&
-        (await prisma.course.findUnique({ where: { id: courseId }, select: { id: true } }));
-    if (!exists) notFound();
+    if (!(await getCourse(courseId))) notFound();
     return <>{children}</>;
 }

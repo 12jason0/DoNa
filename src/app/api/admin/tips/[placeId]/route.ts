@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidateTag } from "next/cache";
+import { clearPlaceCache } from "@/lib/detailCache";
 import prisma from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
 import { approveTip, EDITED_STATUS, generateTipCandidates, hasSameTip, HUMAN_STATUSES, logTipRun, MANUAL_STATUS, refreshTipStatus, removeApprovedTip, runTipPipeline, updateApprovedTip } from "@/lib/tipPipeline";
@@ -64,7 +64,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         switch (body.action) {
             case "approve": {
                 const r = await approveTip(placeId, { category: String(body.category ?? ""), content: String(body.content ?? "") }, body.candidateId ?? undefined);
-                (revalidateTag as Function)("course-detail");
+                await clearPlaceCache(placeId);
                 return NextResponse.json(r);
             }
             case "add": {
@@ -74,7 +74,6 @@ export async function POST(req: NextRequest, { params }: Ctx) {
                 if (await hasSameTip(placeId, content)) return NextResponse.json({ error: "같은 문장이 이미 있어요" }, { status: 409 });
                 const candidate = await prisma.tipCandidate.create({ data: { place_id: placeId, category, content, status: MANUAL_STATUS, source_ids: [] } });
                 await prisma.place.update({ where: { id: placeId }, data: { tip_status: "review" } });
-                (revalidateTag as Function)("course-detail");
                 return NextResponse.json({ candidate });
             }
             case "editCandidate": {
@@ -88,14 +87,14 @@ export async function POST(req: NextRequest, { params }: Ctx) {
             }
             case "editTip": {
                 const r = await updateApprovedTip(placeId, Number(body.tipId), { category: String(body.category ?? ""), content: String(body.content ?? "") });
-                (revalidateTag as Function)("course-detail");
+                await clearPlaceCache(placeId);
                 return NextResponse.json(r);
             }
             case "demote":
             case "deleteTip": {
                 const r = await removeApprovedTip(placeId, Number(body.tipId), body.action === "demote");
                 await refreshTipStatus(placeId);
-                (revalidateTag as Function)("course-detail");
+                await clearPlaceCache(placeId);
                 return NextResponse.json(r);
             }
             case "reject":

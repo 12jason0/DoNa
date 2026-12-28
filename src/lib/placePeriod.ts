@@ -23,13 +23,13 @@ export const CLOSED_STATUS = "closed";
 /** 장소 where 조건: 폐업 처리한 장소 제외 (목록·지도·검색·추천) */
 export const openPlaceWhere = { status: { not: CLOSED_STATUS } };
 
-/** 장소가 종료됐는지 (종료일 당일까지는 진행 중) */
-export function isEnded(endDate: Date | null | undefined, now = new Date()) {
-    return !!endDate && endDate < kstToday(now);
+/** 장소가 종료됐는지 (종료일 당일까지는 진행 중). 캐시에서 꺼낸 값은 날짜가 문자열 */
+export function isEnded(endDate: Date | string | null | undefined, now = new Date()) {
+    return !!endDate && new Date(endDate) < kstToday(now);
 }
 
 /** 코스 상세에서 숨길 선택지: 선택형 구간(segment)에 있고 종료됐거나 폐업 처리한 장소 */
-export function isExpiredOption(cp: { segment?: string | null; place?: { end_date?: Date | null; status?: string | null } | null }, now = new Date()) {
+export function isExpiredOption(cp: { segment?: string | null; place?: { end_date?: Date | string | null; status?: string | null } | null }, now = new Date()) {
     return !!cp.segment && (isEnded(cp.place?.end_date, now) || cp.place?.status === CLOSED_STATUS);
 }
 

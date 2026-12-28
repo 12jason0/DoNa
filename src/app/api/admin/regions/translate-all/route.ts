@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
+import { clearSharedCache } from "@/lib/detailCache";
 import Anthropic from "@anthropic-ai/sdk";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +54,7 @@ Korean names: ${JSON.stringify(names)}`,
         });
         updated++;
     }
+    clearSharedCache();
 
     return NextResponse.json({ success: true, updated });
 }

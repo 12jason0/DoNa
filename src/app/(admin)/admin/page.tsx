@@ -153,6 +153,14 @@ export default function AdminDashboard() {
         }
     };
 
+    // 상세 페이지 캐시는 7일이라, DB를 직접 고쳤을 때 쓰는 버튼
+    const [cacheState, setCacheState] = useState("");
+    const clearCache = async () => {
+        setCacheState("비우는 중...");
+        const ok = await fetch("/api/admin/cache", { method: "DELETE" }).then((r) => r.ok, () => false);
+        setCacheState(ok ? "비웠어요 ✓" : "실패, 다시 누르기");
+    };
+
     // 연령대나 성별이 변경되면 자동으로 조회
     useEffect(() => {
         if (selectedAgeRange && selectedGender) {
@@ -167,7 +175,18 @@ export default function AdminDashboard() {
 
     return (
         <div className="space-y-8">
-            <h1 className="text-3xl font-bold text-gray-800">DoNa 관리자 대시보드</h1>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-3xl font-bold text-gray-800">DoNa 관리자 대시보드</h1>
+                <button
+                    type="button"
+                    onClick={clearCache}
+                    disabled={cacheState === "비우는 중..."}
+                    title="DB를 직접 고친 뒤 화면에 바로 반영할 때"
+                    className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                    {cacheState || "캐시 전체 비우기"}
+                </button>
+            </div>
 
             {/* 통계 대시보드 섹션 */}
             <section className="space-y-6">

@@ -5,12 +5,12 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import prisma from "@/lib/db";
 import { parseTipsFromDb, type TipItem } from "@/types/tip";
 import ko from "@/i18n/messages/ko/translation.json";
 import { areaLabel, areaPath, areasOf, distanceMeters, firstSentence } from "@/lib/regionIntro";
-
-export const revalidate = 3600;
+import { cachedPlace, getNearbyCandidates, getRegionNames } from "@/lib/detailCache";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://dona.io.kr").replace(/\/$/, "");
 const DAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
@@ -19,8 +19,7 @@ const TIP_SUMMARY_MAX = 4;
 const NEARBY_MAX = 6;
 const NEARBY_RADIUS_M = 1500;
 
-async function getPlaceData(id: number) {
-    if (!Number.isInteger(id) || id <= 0) return null;
+async function loadPlace(id: number) {
     const place = await prisma.place.findFirst({
         where: { id, status: "published" },
         select: {
@@ -65,25 +64,26 @@ async function getPlaceData(id: number) {
         }
     }
 
+    const { coursePlaces: _drop, ...basic } = place;
+    return { place: basic, freeCourses, tips, regions: publicUses.map((cp) => cp.course.region) };
+}
+
+/** 장소 자체는 장소별 캐시, 동네 이름·근처 후보는 공용 캐시. cache(): 메타데이터와 본문이 한 번만 조회 */
+const getPlaceData = cache(async (id: number) => {
+    const data = await cachedPlace("place", id, () => loadPlace(id));
+    if (!data) return null;
+    const { regions, ...rest } = data;
+    const { place } = rest;
+
     // 동네: 이 장소가 쓰인 공개 코스의 지역 중 regions 테이블에 있는 것 (근거 있는 값만)
-    const areaNames = (await prisma.region.findMany({ select: { name: true } })).map((r) => r.name);
-    const area = publicUses.flatMap((cp) => areasOf(cp.course.region, areaNames))[0] ?? null;
+    const areaNames = await getRegionNames();
+    const area = regions.flatMap((r) => areasOf(r, areaNames))[0] ?? null;
 
     // 근처 장소: FREE 공개 코스에 쓰인 장소 중 1.5km 안, 가까운 순 (유료 코스 장소 구성은 드러내지 않음)
     let nearby: { id: number; name: string; category: string | null; meters: number }[] = [];
     if (place.latitude != null && place.longitude != null) {
-        const candidates = await prisma.place.findMany({
-            where: {
-                id: { not: place.id },
-                status: "published",
-                NOT: { place_status: "CLOSED_PERMANENTLY" },
-                latitude: { not: null },
-                longitude: { not: null },
-                coursePlaces: { some: { course: { isPublic: true, grade: "FREE" } } },
-            },
-            select: { id: true, name: true, category: true, latitude: true, longitude: true },
-        });
-        nearby = candidates
+        nearby = (await getNearbyCandidates())
+            .filter((c) => c.id !== place.id)
             .map((c) => ({
                 id: c.id,
                 name: c.name,
@@ -95,9 +95,8 @@ async function getPlaceData(id: number) {
             .slice(0, NEARBY_MAX);
     }
 
-    const { coursePlaces: _drop, ...basic } = place;
-    return { place: basic, freeCourses, tips, area, nearby };
-}
+    return { ...rest, area, nearby };
+});
 
 type PlaceData = NonNullable<Awaited<ReturnType<typeof getPlaceData>>>;
 
@@ -111,10 +110,10 @@ function formatPriceRange(raw: string | null): string | null {
 
 function closedDayLines(closed: PlaceData["place"]["closed_days"]): string[] {
     const weekly = [...new Set(closed.filter((d) => d.day_of_week != null).map((d) => d.day_of_week!))].sort();
-    const today = new Date(new Date().toISOString().slice(0, 10));
+    const today = new Date().toISOString().slice(0, 10);
     const dates = closed
-        .filter((d) => d.specific_date && d.specific_date >= today)
-        .map((d) => d.specific_date!.toISOString().slice(0, 10))
+        .flatMap((d) => (d.specific_date ? [d.specific_date.slice(0, 10)] : []))
+        .filter((d) => d >= today)
         .sort()
         .slice(0, 5);
     return [

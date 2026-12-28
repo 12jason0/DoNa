@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { Resend } from "resend";
 import { captureApiError } from "@/lib/sentry";
+import { clearPlaceCache } from "@/lib/detailCache";
 import { sendTelegram } from "@/lib/telegram";
 import { telegramAdminIds } from "@/lib/instagramDm";
 import { tipKpis, tipKpiText } from "@/lib/tipStats";
@@ -122,6 +123,7 @@ export async function GET(req: NextRequest) {
                 // 상태가 그대로면 수정일 유지 (안 그러면 매주 모든 장소의 sitemap lastmod가 점검일이 됨)
                 data: { place_status: newStatus, status_checked_at: now, ...(newStatus === prevStatus && { updated_at: place.updated_at }) },
             });
+            if (newStatus !== prevStatus) await clearPlaceCache(place.id);
             await sleep(DELAY_MS);
         }
 

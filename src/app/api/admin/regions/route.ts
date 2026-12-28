@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
+import { clearSharedCache } from "@/lib/detailCache";
 import Anthropic from "@anthropic-ai/sdk";
 
 export const dynamic = "force-dynamic";
@@ -55,6 +56,7 @@ export async function POST(req: NextRequest) {
         const region = await (prisma as any).region.create({
             data: { name: name.trim(), display_order: nextOrder, ...translations },
         });
+        clearSharedCache();
         return NextResponse.json(region, { status: 201 });
     } catch {
         return NextResponse.json({ error: "이미 존재하는 지역입니다." }, { status: 409 });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { clearPlaceCache } from "@/lib/detailCache";
 import { sendPushToUser } from "@/lib/push";
 
 function ensureAdmin(req: NextRequest) {
@@ -78,7 +79,7 @@ export async function PATCH(
                 return NextResponse.json({ error: "제보를 찾을 수 없습니다." }, { status: 404 });
             }
 
-            await (prisma as any).place.create({
+            const place = await (prisma as any).place.create({
                 data: {
                     name: current.placeName,
                     address: (data.placeAddress as string | null) ?? current.placeAddress ?? null,
@@ -89,6 +90,7 @@ export async function PATCH(
                     suggestion_id: id,
                 },
             });
+            await clearPlaceCache(place.id);
         }
 
         const suggestion = await (prisma as any).courseSuggestion.update({

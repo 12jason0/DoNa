@@ -5,6 +5,7 @@ import { isExcludedStatsUser } from "@/lib/statsExclude";
 import { captureApiError } from "@/lib/sentry";
 import { defaultCache } from "@/lib/cache";
 import { getIdentifierFromRequest } from "@/lib/rateLimit";
+import { isCrawler } from "@/lib/crawler";
 
 const VIEW_DEDUPE_MS = 30 * 60 * 1000; // 같은 사람·같은 코스는 30분에 1번만 (웹·앱 공통)
 
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         if (!Number.isFinite(courseId)) {
             return NextResponse.json({ success: false, error: "Invalid course id" }, { status: 400 });
         }
+
+        // 크롤러는 DB를 아예 건드리지 않음 (조회수 부풀림 + DB 깨우기 방지)
+        if (isCrawler(request.headers.get("user-agent"))) return NextResponse.json({ success: true, skipped: true });
 
         const userId = await resolveUserId(request);
 

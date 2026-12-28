@@ -1,9 +1,7 @@
 // src/app/(home)/courses/[id]/page.tsx
 
-import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import prisma from "@/lib/db";
-import { isExpiredOption } from "@/lib/placePeriod";
 import { cookies } from "next/headers";
 import { verifyAdminJwt, verifyJwtAndGetUserId } from "@/lib/auth";
 import CourseDetailClient, { CourseData } from "./CourseDetailClient"; // 🟢 [Fix] CourseData 타입 임포트 추가
@@ -13,209 +11,8 @@ import type { Metadata } from "next";
 import { paidCourseShareDescription, resolveCourseImageAbsoluteForOg } from "@/lib/courseOpenGraph";
 import Link from "next/link";
 import { areaLabel, areaPath, areasOf, regionLabel } from "@/lib/regionIntro";
-
-// 🟢 [Fix]: 데이터베이스 연결 재시도 헬퍼 (아이패드 연결 풀 타임아웃 문제 해결)
-async function retryDatabaseOperation<T>(
-    operation: () => Promise<T>,
-    maxRetries: number = 2,
-    delayMs: number = 300,
-): Promise<T> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        try {
-            return await operation();
-        } catch (error: any) {
-            lastError = error;
-
-            // 🟢 연결 풀 타임아웃이나 연결 실패 에러인 경우에만 재시도
-            const isRetryableError =
-                error?.code === "P2024" || // Connection pool timeout
-                error?.message?.includes("Can't reach database server") ||
-                error?.message?.includes("connection pool");
-
-            if (!isRetryableError || attempt === maxRetries) {
-                throw error;
-            }
-
-            // 🟢 지수 백오프 (exponential backoff)
-            const delay = delayMs * Math.pow(2, attempt - 1);
-            console.warn(`[Database Retry] 시도 ${attempt}/${maxRetries} 실패, ${delay}ms 후 재시도...`);
-            await new Promise((resolve) => setTimeout(resolve, delay));
-        }
-    }
-
-    throw lastError || new Error("Database operation failed after retries");
-}
-
-// 🟢 [404 Fix] 캐시 없는 직접 DB 조회 (캐시된 null 우회용)
-async function fetchCourseFromDb(id: string): Promise<CourseData | null> {
-    const courseId = Number(id);
-    if (isNaN(courseId)) return null;
-    try {
-        const course = await retryDatabaseOperation(async () => {
-            return await (prisma as any).course.findUnique({
-                where: { id: courseId },
-                select: {
-                    id: true,
-                    title: true,
-                    title_en: true,
-                    title_ja: true,
-                    title_zh: true,
-                    description: true,
-                    region: true,
-                    sub_title: true,
-                    target_situation: true,
-                    duration: true,
-                    imageUrl: true,
-                    concept: true,
-                    rating: true,
-                    isPopular: true,
-                    grade: true,
-                    isSelectionType: true,
-                    createdAt: true,
-                    updatedAt: true,
-                    mood: true,
-                    goal: true,
-                    budget_range: true,
-                    tags: true,
-                    highlights: {
-                        select: { id: true, title: true, description: true, icon: true },
-                    },
-                    coursePlaces: {
-                        orderBy: { order_index: "asc" },
-                        select: {
-                            id: true,
-                            course_id: true,
-                            place_id: true,
-                            order_index: true,
-                            segment: true,
-                            order_in_segment: true,
-                            estimated_duration: true,
-                            recommended_time: true,
-                            tips: true,
-                            tips_en: true,
-                            tips_ja: true,
-                            tips_zh: true,
-                            place: {
-                                select: {
-                                    id: true,
-                                    end_date: true, // 끝났거나 폐업 처리한 선택지 숨김 (isExpiredOption)
-                                    status: true,
-                                    name: true,
-                                    name_en: true,
-                                    name_ja: true,
-                                    name_zh: true,
-                                    address: true,
-                                    address_en: true,
-                                    address_ja: true,
-                                    address_zh: true,
-                                    description: true,
-                                    description_en: true,
-                                    description_ja: true,
-                                    description_zh: true,
-                                    category: true,
-                                    avg_cost_range: true,
-                                    opening_hours: true,
-                                    phone: true,
-                                    parking_available: true,
-                                    reservation_required: true,
-                                    reservationUrl: true,
-                                    latitude: true,
-                                    longitude: true,
-                                    imageUrl: true,
-                                    closed_days: {
-                                        select: { day_of_week: true, specific_date: true, note: true },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    courseDetail: {
-                        select: {
-                            recommended_start_time: true,
-                            season: true,
-                            course_type: true,
-                            transportation: true,
-                        },
-                    },
-                    _count: { select: { coursePlaces: true } },
-                },
-            });
-        });
-
-        if (!course) return null;
-
-        const courseDetail = course.courseDetail || null;
-        const highlights = course.highlights || [];
-        const coursePlaces = (course.coursePlaces || []).filter((cp: any) => !isExpiredOption(cp));
-
-        return {
-            id: String(course.id),
-            title: course.title,
-            title_en: course.title_en || null,
-            title_ja: course.title_ja || null,
-            title_zh: course.title_zh || null,
-            description: course.description || "",
-            region: course.region || null,
-            sub_title: course.sub_title || null,
-            target_situation: course.target_situation || null,
-            budget_range: course.budget_range || null,
-            duration: course.duration || COURSE_DETAIL_SENTINELS.duration,
-            price: "",
-            imageUrl: course.imageUrl || "",
-            concept: course.concept || "",
-            rating: Number(course.rating),
-            isPopular: course.isPopular,
-            grade: course.grade || "FREE",
-            isSelectionType: !!course.isSelectionType,
-            recommended_start_time:
-                courseDetail?.recommended_start_time || COURSE_DETAIL_SENTINELS.recommended_start_time,
-            season: courseDetail?.season || COURSE_DETAIL_SENTINELS.season,
-            courseType: courseDetail?.course_type || COURSE_DETAIL_SENTINELS.courseType,
-            transportation: courseDetail?.transportation || COURSE_DETAIL_SENTINELS.transportation,
-            reservationRequired: coursePlaces.some((cp: any) => cp.place?.reservation_required) || false,
-            createdAt: course.createdAt.toISOString(),
-            updatedAt: course.updatedAt.toISOString(),
-            highlights: highlights,
-            tags: {
-                ...((course.tags as any) || {}),
-                mood: course.mood || [],
-                goal: course.goal || undefined,
-                budget: course.budget_range || undefined,
-                target: (course.tags as any)?.target || [],
-            },
-            coursePlaces: coursePlaces.map((cp: any) => ({
-                ...cp,
-                segment: cp.segment ?? null,
-                order_in_segment: cp.order_in_segment ?? null,
-                place: cp.place
-                    ? {
-                          ...cp.place,
-                          reservationUrl: cp.place.reservationUrl || null,
-                          latitude: cp.place.latitude ? Number(cp.place.latitude) : null,
-                          longitude: cp.place.longitude ? Number(cp.place.longitude) : null,
-                          closed_days: cp.place.closed_days || [],
-                      }
-                    : null,
-            })),
-        };
-    } catch {
-        return null;
-    }
-}
-
-// 1. 데이터 페칭 함수 (코스 정보 캐싱) - 🟢 성능 최적화: select 사용으로 필요한 필드만 가져오기
-const getCourse = unstable_cache(
-    async (id: string): Promise<CourseData | null> => {
-        const result = await fetchCourseFromDb(id);
-        if (result) return result;
-        // 🟢 null은 캐시하지 않음: null 반환 시 호출부에서 revalidate + 직접 재조회
-        return null;
-    },
-    [],
-    { revalidate: 300, tags: ["course-detail"] }
-);
+import { getRegionNames } from "@/lib/detailCache";
+import { getCourse } from "./getCourse";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://dona.io.kr").replace(/\/$/, "");
 const cleanCourseId = (id: string) => (id.startsWith("c-") ? id.replace("c-", "") : id);
@@ -244,7 +41,7 @@ function courseSeoDescription(course: CourseData): string {
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
     const cleanId = cleanCourseId((await params).id);
-    const course = (await getCourse(cleanId)) ?? (await fetchCourseFromDb(cleanId));
+    const course = (await getCourse(Number(cleanId)))?.course;
     if (!course) return { title: "코스를 찾을 수 없어요", robots: { index: false } };
 
     // "[동네] 데이트 코스 — [코스 특징] | 두나" (absolute로 레이아웃 템플릿 접미사 안 붙게)
@@ -309,20 +106,11 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ i
     const courseId = Number(cleanId); // ID를 확실하게 숫자로 변환
 
     // 🟢 [1단계: 데이터 병렬 조회] 코스 상세 정보와 유저 권한을 동시에 조회하여 성능 최적화
-    const [courseDataFromCache, cookieStore] = await Promise.all([
-        getCourse(cleanId),
-        cookies(),
-    ]);
-    let courseData = courseDataFromCache;
-
-    // 🟢 [404 Fix] 캐시에서 null이 나오면 직접 DB 재조회 (revalidateTag는 렌더 중 호출 불가)
-    if (!courseData) {
-        courseData = await fetchCourseFromDb(cleanId);
-    }
-
-    if (!courseData) {
+    const [cachedData, cookieStore] = await Promise.all([getCourse(courseId), cookies()]);
+    if (!cachedData) {
         notFound();
     }
+    const { course: courseData, isPublic } = cachedData;
 
     // 🔒 [2단계: 서버 세션 기반 권한 검증] httpOnly Cookie를 통한 보안 강화
     const token = cookieStore.get("auth")?.value;
@@ -395,12 +183,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ i
               };
     })();
 
-    const [visibility, regionRows] = await Promise.all([
-        prisma.course.findUnique({ where: { id: courseId }, select: { isPublic: true } }),
-        prisma.region.findMany({ select: { name: true } }),
-    ]);
-    const isPublic = !!visibility?.isPublic;
-    const courseAreas = isPublic ? areasOf(courseData.region, regionRows.map((r) => r.name)) : [];
+    const courseAreas = isPublic ? areasOf(courseData.region, await getRegionNames()) : [];
 
     // 구조화 데이터: secureCourseData 기준이라 잠금 코스는 주소가 빠짐 (화면에 보이는 내용만)
     const courseLd = {

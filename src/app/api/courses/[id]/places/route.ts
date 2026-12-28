@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { revalidateTag } from "next/cache";
+import { clearCourseCache } from "@/lib/detailCache";
 import { withApprovedTips } from "@/lib/tipPipeline";
 import { getCourseWarnings } from "@/lib/contentRules";
 import prisma from "@/lib/db";
@@ -165,7 +165,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
                 ...tipCols,
             },
         });
-        (revalidateTag as Function)("course-detail");
+        await clearCourseCache(course_id);
 
         return NextResponse.json({ success: true, course_place: created, warnings: await getCourseWarnings(prisma, course_id) }, { status: 201 });
     } catch (error) {

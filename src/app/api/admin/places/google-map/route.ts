@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { clearPlaceCache } from "@/lib/detailCache";
 import { findGooglePlace } from "@/lib/googlePlaces";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest) {
                     where: { id: place.id },
                     data: updateData,
                 });
+                if (updateData.latitude !== undefined) await clearPlaceCache(place.id); // 구글 ID만 채운 건 화면에 안 나옴
                 mapped++;
             } else {
                 failed++;

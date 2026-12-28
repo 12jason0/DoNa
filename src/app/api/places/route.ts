@@ -6,6 +6,7 @@ import { normalizeCostRange } from "@/lib/costRange";
 import prisma from "@/lib/db";
 import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { clearPlaceCache } from "@/lib/detailCache";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
@@ -326,6 +327,8 @@ export async function POST(request: NextRequest) {
                 tags: true,
             },
         });
+
+        await clearPlaceCache(created.id);
 
         // 주소 다국어 칸이 비어 있으면 자동 번역으로 채움 (자동채우기를 안 누르고 저장한 경우)
         if (address && (!address_en || !address_ja || !address_zh)) {

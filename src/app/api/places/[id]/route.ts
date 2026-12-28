@@ -6,6 +6,7 @@ import { translateAddress } from "@/lib/placeAutofill";
 import prisma from "@/lib/db";
 import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { clearPlaceCache } from "@/lib/detailCache";
 
 export const dynamic = "force-dynamic";
 
@@ -216,6 +217,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             },
         });
 
+        await clearPlaceCache(placeId); // 실제로 비워지는 건 요청이 끝날 때라 아래에서 더 바꾸는 것도 포함
+
         // 주소 다국어 자동 채우기: 주소가 바뀌었는데 번역 칸은 그대로면 다시 번역, 번역 칸이 비었으면 채움
         // (관리자 화면이 번역 전에 열려 있던 경우 빈 칸으로 덮어써도 여기서 다시 채워짐)
         if (prevAddr && typeof address === "string" && address.trim()) {
@@ -268,6 +271,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
         const placeId = Number(id);
         if (!placeId || isNaN(placeId)) return NextResponse.json({ error: "Invalid place ID" }, { status: 400 });
 
+        await clearPlaceCache(placeId); // 지운 뒤에는 어떤 코스에 있었는지 알 수 없어서 먼저
         await (prisma as any).place.delete({ where: { id: placeId } });
         return NextResponse.json({ success: true });
     } catch (error) {

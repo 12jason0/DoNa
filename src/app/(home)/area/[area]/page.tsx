@@ -4,11 +4,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { notExpiredCourseWhere } from "@/lib/placePeriod";
-import prisma from "@/lib/db";
 import { areaLabel, areaPath, areasByCourseCount, courseInRegion, regionIntro } from "@/lib/regionIntro";
-
-export const revalidate = 3600;
+import { getPublicCourses, getRegionNames } from "@/lib/detailCache";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://dona.io.kr").replace(/\/$/, "");
 
@@ -33,33 +30,17 @@ function decodeRegion(raw: string): string {
     }
 }
 
+/** 공용 캐시(공개 코스 전체 + 동네 이름)에서 이 동네 것만 고름. 종료일 지난 코스·장소는 getPublicCourses가 오늘 날짜로 뺌 */
 async function getRegionData(region: string) {
-    const known = await prisma.region.findUnique({ where: { name: region }, select: { name: true } });
-    if (!known) return null;
+    const [regionNames, { courses: publicCourses, regions: publicRegions }] = await Promise.all([getRegionNames(), getPublicCourses()]);
+    if (!regionNames.includes(region)) return null;
 
-    const rows = await prisma.course.findMany({
-        where: { isPublic: true, region: { contains: region }, ...notExpiredCourseWhere() },
-        orderBy: [{ isPopular: "desc" }, { createdAt: "desc" }],
-        select: {
-            id: true,
-            title: true,
-            sub_title: true,
-            grade: true,
-            imageUrl: true,
-            duration: true,
-            region: true,
-            coursePlaces: {
-                orderBy: { order_index: "asc" },
-                select: { place: { select: { id: true, name: true, category: true, status: true, place_status: true } } },
-            },
-        },
-    });
-    const inArea = rows.filter((c) => courseInRegion(c.region, region));
-    // 장소 페이지가 있는 FREE 코스 장소 (폐업 제외, 중복 제거)
+    const inArea = publicCourses.filter((c) => courseInRegion(c.region, region));
+    if (inArea.length === 0) return null;
+    // 장소 페이지가 있는 FREE 코스 장소 (폐업 제외, 중복 제거). 유료 코스는 coursePlaces가 비어 있음
     const places = [
         ...new Map(
             inArea
-                .filter((c) => c.grade === "FREE")
                 .flatMap((c) => c.coursePlaces.map((cp) => cp.place))
                 .filter(
                     (p): p is NonNullable<typeof p> =>
@@ -68,31 +49,18 @@ async function getRegionData(region: string) {
                 .map((p) => [p.id, { id: p.id, name: p.name, category: p.category }]),
         ).values(),
     ];
-    const courses: RegionCourse[] = inArea
-        .map((c) => {
-            const isFree = c.grade === "FREE";
-            return {
-                id: c.id,
-                title: c.title,
-                sub_title: c.sub_title,
-                grade: c.grade,
-                // 유료 코스는 장소가 드러날 수 있는 정보(사진·소요시간 포함)를 빼고 제목·서브타이틀·등급만
-                imageUrl: isFree ? c.imageUrl : null,
-                duration: isFree ? c.duration : null,
-                placeNames: isFree ? c.coursePlaces.map((cp) => cp.place?.name).filter((n): n is string => !!n) : [],
-            };
-        });
-    if (courses.length === 0) return null;
+    const courses: RegionCourse[] = inArea.map((c) => ({
+        id: c.id,
+        title: c.title,
+        sub_title: c.sub_title,
+        grade: c.grade,
+        imageUrl: c.imageUrl,
+        duration: c.duration,
+        placeNames: c.coursePlaces.map((cp) => cp.place?.name).filter((n): n is string => !!n),
+    }));
 
     // 다른 동네 내부 링크: 공개 코스가 있는 동네만, 코스 많은 순
-    const [regions, publicRegions] = await Promise.all([
-        prisma.region.findMany({ orderBy: { display_order: "asc" }, select: { name: true } }),
-        prisma.course.findMany({ where: { isPublic: true }, select: { region: true } }),
-    ]);
-    const otherRegions = areasByCourseCount(
-        regions.map((r) => r.name),
-        publicRegions.map((c) => c.region),
-    )
+    const otherRegions = areasByCourseCount(regionNames, publicRegions)
         .map((a) => a.name)
         .filter((name) => name !== region);
 

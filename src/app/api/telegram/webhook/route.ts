@@ -12,6 +12,7 @@ import { getS3Client, getS3Bucket, getS3PublicUrl } from "@/lib/s3";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 import prisma from "@/lib/db";
+import { clearPlaceCache } from "@/lib/detailCache";
 import exifr from "exifr";
 
 export const dynamic = "force-dynamic";
@@ -212,6 +213,7 @@ async function savePlace(chatId: number, pending: Pending, picked: KakaoPlace | 
         },
         select: { id: true, name: true },
     });
+    await clearPlaceCache(saved.id);
 
     if (autofillData.closed_days?.length > 0) {
         await (prisma as any).placeClosedDay.createMany({
@@ -265,6 +267,7 @@ export async function POST(request: NextRequest) {
             if (String(cb.data ?? "").startsWith("close:")) {
                 const placeId = Number(String(cb.data).slice("close:".length));
                 const { count } = await prisma.place.updateMany({ where: { id: placeId, status: { not: CLOSED_STATUS } }, data: { status: CLOSED_STATUS } });
+                if (count) await clearPlaceCache(placeId);
                 await sendTelegram(cbChatId, count ? `ID ${placeId} 폐업 처리했어요.` : `ID ${placeId}는 이미 폐업 처리됐거나 없는 장소예요.`);
                 return NextResponse.json({ ok: true });
             }

@@ -3,6 +3,7 @@ import { checkConcepts, conceptList } from "@/lib/contentRules";
 import prisma from "@/lib/db";
 import { verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { clearSharedCache } from "@/lib/detailCache";
 
 function ensureAdmin(req: NextRequest) {
     if (!verifyAdminJwt(req)) throw new Error("ADMIN_ONLY");
@@ -202,6 +203,7 @@ export async function POST(req: NextRequest) {
             },
         });
 
+        clearSharedCache();
         return NextResponse.json({ success: true, course: created });
     } catch (error: any) {
 

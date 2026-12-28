@@ -4,6 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import prisma from "@/lib/db";
 import { logTipRun } from "@/lib/tipPipeline";
+import { clearPlaceCache } from "@/lib/detailCache";
 
 const squash = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -65,6 +66,9 @@ export async function translatePopupFields(placeId: number) {
         ...(place.address ? { address_en: ai.address_en || null, address_ja: ai.address_ja || null, address_zh: ai.address_zh || null } : {}),
     };
     const data = Object.fromEntries(Object.entries(auto).filter(([k]) => !place[k as keyof typeof place]?.trim()));
-    if (Object.keys(data).length) await prisma.place.update({ where: { id: placeId }, data });
+    if (Object.keys(data).length) {
+        await prisma.place.update({ where: { id: placeId }, data });
+        await clearPlaceCache(placeId);
+    }
     return { ...data, officialFound: !!official, tokens };
 }
