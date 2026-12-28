@@ -4,7 +4,7 @@ import { checkCategory, checkOpeningHours, normalizeOpeningHours } from "@/lib/c
 import { normalizeCostRange } from "@/lib/costRange";
 import { translateAddress } from "@/lib/placeAutofill";
 import prisma from "@/lib/db";
-import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
+import { requireAdmin, resolveUserId, verifyAdminJwt } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 import { clearPlaceCache } from "@/lib/detailCache";
 
@@ -99,9 +99,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
-        if (!await ensureAdminOrUser(request)) {
-            return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
-        }
+        const denied = await requireAdmin(request);
+        if (denied) return denied;
 
         const { id } = await params;
         const placeId = Number(id);
@@ -263,9 +262,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
-        if (!await ensureAdminOrUser(request)) {
-            return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
-        }
+        const denied = await requireAdmin(request);
+        if (denied) return denied;
 
         const { id } = await params;
         const placeId = Number(id);

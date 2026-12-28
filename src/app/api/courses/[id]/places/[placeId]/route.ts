@@ -2,17 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { clearCourseCache } from "@/lib/detailCache";
 import { getCourseWarnings } from "@/lib/contentRules";
 import prisma from "@/lib/db";
-import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
+import { requireAdminOrCourseOwner } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 import { NO_TIPS, canSeeCourseTips } from "@/lib/tipAccess";
 
 export const dynamic = "force-dynamic";
-
-// 인증: 유저 JWT 또는 관리자(admin_auth) 허용
-async function isAuthenticated(request: NextRequest): Promise<boolean> {
-    if (await resolveUserId(request)) return true;
-    return verifyAdminJwt(request);
-}
 
 type RouteParams = { id: string; placeId: string };
 
@@ -44,13 +38,11 @@ export async function PATCH(
     { params }: { params: Promise<RouteParams> }
 ) {
     try {
-        if (!await isAuthenticated(request)) {
-            return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
-        }
-
         const { id: courseIdParam, placeId } = await params;
         const course_id = Number(courseIdParam);
         const course_place_id = Number(placeId);
+        const denied = await requireAdminOrCourseOwner(request, course_id);
+        if (denied) return denied;
 
         if (!course_id || !course_place_id || isNaN(course_id) || isNaN(course_place_id)) {
             return NextResponse.json({ error: "Invalid course ID or course place ID" }, { status: 400 });
@@ -140,13 +132,11 @@ export async function DELETE(
     { params }: { params: Promise<RouteParams> }
 ) {
     try {
-        if (!await isAuthenticated(request)) {
-            return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
-        }
-
         const { id: courseIdParam, placeId } = await params;
         const course_id = Number(courseIdParam);
         const course_place_id = Number(placeId);
+        const denied = await requireAdminOrCourseOwner(request, course_id);
+        if (denied) return denied;
 
         if (!course_id || !course_place_id || isNaN(course_id) || isNaN(course_place_id)) {
             return NextResponse.json({ error: "Invalid course ID or course place ID" }, { status: 400 });

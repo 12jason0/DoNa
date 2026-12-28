@@ -3,17 +3,11 @@ import { clearCourseCache } from "@/lib/detailCache";
 import { withApprovedTips } from "@/lib/tipPipeline";
 import { getCourseWarnings } from "@/lib/contentRules";
 import prisma from "@/lib/db";
-import { resolveUserId, verifyAdminJwt } from "@/lib/auth";
+import { requireAdminOrCourseOwner } from "@/lib/auth";
 import { getMergedTipsFromRow } from "@/types/tip";
 import { captureApiError } from "@/lib/sentry";
 import { NO_TIPS, canSeeCourseTips, lockedPlace } from "@/lib/tipAccess";
 export const dynamic = "force-dynamic";
-
-// 인증: 유저 JWT 또는 관리자(admin_auth) 허용
-async function isAuthenticated(request: NextRequest): Promise<boolean> {
-    if (await resolveUserId(request)) return true;
-    return verifyAdminJwt(request);
-}
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -120,12 +114,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
-        if (!await isAuthenticated(request)) {
-            return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
-        }
-
         const { id: courseIdParam } = await params;
         const course_id = Number(courseIdParam);
+        const denied = await requireAdminOrCourseOwner(request, course_id);
+        if (denied) return denied;
         const body = await request.json();
         const {
             place_id,

@@ -143,3 +143,22 @@ export function excludePassword(user: User) {
     const { password, ...userWithoutPassword } = user;
     return userWithoutPassword;
 }
+
+/** 관리자만. 통과면 null, 아니면 돌려줄 응답 (비로그인 401, 일반 계정 403) */
+export async function requireAdmin(request: NextRequest): Promise<NextResponse | null> {
+    if (verifyAdminJwt(request)) return null;
+    return (await resolveUserId(request))
+        ? NextResponse.json({ error: "권한이 없습니다." }, { status: 403 })
+        : NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
+}
+
+/** 관리자 또는 그 코스를 만든 본인(courses.userId)만. 통과면 null, 아니면 돌려줄 응답 */
+export async function requireAdminOrCourseOwner(request: NextRequest, courseId: number): Promise<NextResponse | null> {
+    if (verifyAdminJwt(request)) return null;
+    const userId = await resolveUserId(request);
+    if (!userId) return NextResponse.json({ error: "인증이 필요합니다." }, { status: 401 });
+    const course = Number.isInteger(courseId)
+        ? await prisma.course.findUnique({ where: { id: courseId }, select: { userId: true } })
+        : null;
+    return course?.userId === userId ? null : NextResponse.json({ error: "권한이 없습니다." }, { status: 403 });
+}
