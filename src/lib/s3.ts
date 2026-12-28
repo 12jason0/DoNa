@@ -101,12 +101,14 @@ export function getS3PublicUrl(key: string): string {
 /**
  * Presigned PUT URL 생성 (클라이언트가 S3에 직접 업로드할 때 사용).
  * @param key - S3 객체 키
- * @param contentType - 업로드할 파일의 Content-Type (클라이언트 PUT 시 동일해야 함)
+ * @param contentType - 업로드할 파일의 Content-Type. 서명에 넣어서 다른 형식으로 올리면 S3가 거부
+ * @param size - 파일 크기(바이트). 0보다 크면 서명에 넣어서 다른 크기로 올리면 S3가 거부
  * @param expiresIn - URL 유효 시간(초), 기본 15분
  */
 export async function getPresignedPutUrl(
     key: string,
     contentType: string,
+    size: number = 0,
     expiresIn: number = 900
 ): Promise<string> {
     const s3 = getS3Client();
@@ -115,8 +117,9 @@ export async function getPresignedPutUrl(
         Bucket: bucket,
         Key: key,
         ContentType: contentType,
+        ...(size > 0 && { ContentLength: size }),
     });
-    return getSignedUrl(s3, command, { expiresIn });
+    return getSignedUrl(s3, command, { expiresIn, signableHeaders: new Set(["host", "content-type", "content-length"]) });
 }
 
 // 동일한 자격증명/엔드포인트를 유지하면서 리전만 바꾼 클라이언트를 생성합니다.

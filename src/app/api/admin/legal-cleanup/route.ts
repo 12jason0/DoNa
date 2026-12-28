@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { requireAdminOrCron } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 
 export const dynamic = "force-dynamic";
@@ -15,20 +16,9 @@ export const dynamic = "force-dynamic";
  * 예: 매일 자정에 실행
  */
 export async function POST(request: NextRequest) {
+    const denied = await requireAdminOrCron(request);
+    if (denied) return denied;
     try {
-        // 보안: API 키 확인 (Vercel Cron은 자동으로 호출하지만, 수동 호출 방지)
-        const authHeader = request.headers.get("authorization");
-        const cronSecret = process.env.CRON_SECRET || "default-secret-change-in-production";
-        
-        // Vercel Cron은 자동으로 호출하지만, 수동 호출 시 API 키 확인
-        if (authHeader !== `Bearer ${cronSecret}`) {
-            // Vercel Cron에서 호출하는 경우 헤더가 없을 수 있으므로, 환경 변수로 확인
-            const isVercelCron = request.headers.get("x-vercel-cron") === "1";
-            if (!isVercelCron) {
-                return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-            }
-        }
-
         const now = new Date();
         
         // 1. LoginLog 삭제 (3개월 이상 된 데이터)
@@ -122,6 +112,8 @@ export async function POST(request: NextRequest) {
  * 현재 보관 중인 데이터 개수 확인용 GET 엔드포인트
  */
 export async function GET(request: NextRequest) {
+    const denied = await requireAdminOrCron(request);
+    if (denied) return denied;
     try {
         const now = new Date();
         const threeMonthsAgo = new Date(now);

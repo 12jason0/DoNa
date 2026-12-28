@@ -236,9 +236,9 @@ async function savePlace(chatId: number, pending: Pending, picked: KakaoPlace | 
 }
 
 export async function POST(request: NextRequest) {
-    // 텔레그램 setWebhook의 secret_token과 같은 값이 헤더로 와야 함 (값을 넣기 전에는 검사 안 함)
+    // 텔레그램 setWebhook의 secret_token과 같은 값이 헤더로 와야 함. 환경변수가 비어 있으면 모두 거부
     const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-    if (secret && request.headers.get("x-telegram-bot-api-secret-token") !== secret) {
+    if (!secret || request.headers.get("x-telegram-bot-api-secret-token") !== secret) {
         return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
     try {

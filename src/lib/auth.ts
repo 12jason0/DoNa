@@ -162,3 +162,14 @@ export async function requireAdminOrCourseOwner(request: NextRequest, courseId: 
         : null;
     return course?.userId === userId ? null : NextResponse.json({ error: "권한이 없습니다." }, { status: 403 });
 }
+
+/** Vercel 크론·수동 실행: Authorization: Bearer CRON_SECRET. 값이 비어 있으면 아무도 통과 못 함 */
+export function isCron(request: NextRequest): boolean {
+    const secret = process.env.CRON_SECRET;
+    return !!secret && request.headers.get("authorization") === `Bearer ${secret}`;
+}
+
+/** 크론 또는 관리자만. 통과면 null, 아니면 돌려줄 응답 */
+export async function requireAdminOrCron(request: NextRequest): Promise<NextResponse | null> {
+    return isCron(request) ? null : requireAdmin(request);
+}

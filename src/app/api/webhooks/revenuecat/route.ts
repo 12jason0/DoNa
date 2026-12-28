@@ -2,29 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { captureApiError } from "@/lib/sentry";
+import { eventUserId, grantPurchase, IN_APP_PRODUCTS, planIdOf, ticketCourseId, type InAppProduct } from "@/lib/inAppPurchase";
 
 export const dynamic = "force-dynamic";
-
-// 🟢 [IN-APP PURCHASE]: RevenueCat Product ID → plan.id 매핑
-const REVENUECAT_TO_PLAN_ID: Record<string, string> = {
-    "kr.io.dona.course_basic": "ticket_basic",
-    "kr.io.dona.course_premium": "ticket_premium",
-    "course_basic": "ticket_basic",
-    "course_premium": "ticket_premium",
-    "kr.io.dona.ai_basic_monthly": "sub_basic",
-    "kr.io.dona.premium_monthly": "sub_premium",
-};
-
-// 🟢 [IN-APP PURCHASE]: RevenueCat 상품 ID 매핑
-const PRODUCT_MAPPING: Record<
-    string,
-    { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number }
-> = {
-    ticket_basic: { type: "COURSE_TICKET", value: 1, name: "BASIC 코스 열람권", tier: "BASIC", price: 990 },
-    ticket_premium: { type: "COURSE_TICKET", value: 1, name: "PREMIUM 코스 열람권", tier: "PREMIUM", price: 1990 },
-    sub_basic: { type: "SUBSCRIPTION", value: 30, name: "베이직 구독", tier: "BASIC", price: 4900 },
-    sub_premium: { type: "SUBSCRIPTION", value: 30, name: "프리미엄 구독", tier: "PREMIUM", price: 9900 },
-};
 
 /**
  * RevenueCat Webhook 처리
@@ -37,7 +17,7 @@ export async function POST(request: NextRequest) {
         const webhookSecret = process.env.REVENUECAT_WEBHOOK_SECRET; // .env에 저장 권장
 
         // 대시보드(image_05f7a9.png)의 'Authorization header value'와 비교
-        if (authHeader !== webhookSecret) {
+        if (!webhookSecret || authHeader !== webhookSecret) {
             console.error("[RevenueCat Webhook] Unauthorized access attempt detected.");
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
@@ -72,19 +52,20 @@ export async function POST(request: NextRequest) {
         }
 
         // 🟢 RevenueCat Product ID를 plan.id로 변환
-        const planId = REVENUECAT_TO_PLAN_ID[revenueCatProductId] || revenueCatProductId;
+        const planId = planIdOf(revenueCatProductId) ?? revenueCatProductId;
 
-        // 🟢 사용자 ID 추출 (app_user_id 형식: "user_123" 또는 숫자)
-        const userIdStr = appUserId?.toString().replace("user_", "") || "";
-        const userId = Number(userIdStr);
+        // 스토어 계정이 다른 회원으로 옮겨간 이벤트. 결제는 처음 쓴 계정에 묶여 있으므로 다시 지급하지 않음
+        if (eventType === "TRANSFER") return NextResponse.json({ success: true, message: "transfer ignored" });
 
-        if (!userId || isNaN(userId) || userId <= 0) {
-            console.error("[RevenueCat Webhook] Invalid user ID:", appUserId);
+        const userId = eventUserId(event);
+        if (!userId) {
+            // 돈을 냈는데 누구인지 모르는 경우 — 조용히 사라지지 않게 알림 (400이면 RevenueCat이 5번까지 다시 보냄)
+            captureApiError(new Error(`[RevenueCat Webhook] 회원을 알 수 없는 결제 이벤트 — 수동 확인 필요: ${eventType}, appUserId=${appUserId}, transaction=${transactionId}`));
             return NextResponse.json({ error: "Invalid user ID" }, { status: 400 });
         }
 
         // 🟢 상품 정보 확인 (변환된 plan.id 사용)
-        const productInfo = PRODUCT_MAPPING[planId];
+        const productInfo = IN_APP_PRODUCTS[planId];
         if (!productInfo) {
             console.warn("[RevenueCat Webhook] Unknown product ID:", revenueCatProductId, "→ planId:", planId);
             // 알 수 없는 상품이어도 200 반환 (중요한 오류가 아니므로)
@@ -102,7 +83,7 @@ export async function POST(request: NextRequest) {
         // 🟢 이벤트 타입에 따른 처리
         if (eventType === "INITIAL_PURCHASE" || eventType === "NON_RENEWING_PURCHASE") {
             // 첫 구매 처리 (NON_RENEWING_PURCHASE = 단건 열람권)
-            await handleInitialPurchase(userId, productInfo, event);
+            await handleInitialPurchase(userId, planId, event);
         } else if (eventType === "RENEWAL") {
             // 구독 갱신 처리
             await handleRenewal(userId, productInfo, event);
@@ -134,85 +115,27 @@ export async function POST(request: NextRequest) {
 /**
  * 첫 구매 처리
  */
-async function handleInitialPurchase(
-    userId: number,
-    productInfo: { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number },
-    event: any,
-) {
-    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        // COURSE_TICKET: 클라이언트 confirm이 실패한 경우를 대비해 웹훅에서도 CourseUnlock 생성
-        if (productInfo.type === "COURSE_TICKET") {
-            const courseIdStr = event.subscriber_attributes?.pending_course_id?.value;
-            const courseId = courseIdStr ? Number(courseIdStr) : null;
-            if (courseId && !isNaN(courseId)) {
-                await (tx as any).courseUnlock.createMany({
-                    data: [{ userId, courseId }],
-                    skipDuplicates: true,
-                });
-                console.log("[RevenueCat Webhook] COURSE_TICKET: CourseUnlock 생성", { userId, courseId });
-            } else {
-                console.warn("[RevenueCat Webhook] COURSE_TICKET: pending_course_id 없음, 잠금 해제 불가");
-            }
-        } else if (productInfo.type === "SUBSCRIPTION" && productInfo.tier) {
-            // 구독 활성화 — 스토어가 알려준 만료 시각 우선, 없으면 지금+30일
-            const expireDate = eventExpiration(event) ?? addDays(new Date(), productInfo.value);
-
-            await tx.user.update({
-                where: { id: userId },
-                data: {
-                    subscriptionTier: productInfo.tier,
-                    subscriptionExpiresAt: expireDate,
-                    isAutoRenewal: true,
-                },
-            });
-        }
-
-        // 🟢 결제 기록 저장 — 스토어 거래 ID(transaction_id) 기준 1건만
-        const transactionId = event.transaction_id || `rc_${Date.now()}`;
-        const approvedAt = new Date(event.purchased_at_ms || Date.now());
-        // 샌드박스(테스트) 결제는 매출 집계에서 빠지도록 is_test 표시. true로만 바꾸고 false로 되돌리지 않음 (수동 표시 보존)
-        const isSandbox = event.environment === "SANDBOX";
-        const existing = await tx.payment.findUnique({ where: { orderId: transactionId }, select: { id: true } });
-        if (existing) {
-            // 앱 confirm이 같은 거래 ID로 먼저 저장함 (confirm은 샌드박스 여부를 알 수 없어 여기서 표시)
-            if (isSandbox) await tx.payment.update({ where: { id: existing.id }, data: { isTest: true } });
-            return;
-        }
-
-        // 구버전 앱은 confirm에 거래 ID 없이 rc_{userId}_{ts}로 저장 → 그 기록에 실제 거래 ID를 붙임
-        // ponytail: 웹훅이 confirm보다 먼저 오면 구버전 앱은 여전히 2건, 앱 업데이트 보급되면 사라짐
-        const fallback = await tx.payment.findFirst({
-            where: {
-                userId,
-                orderName: productInfo.name,
-                method: "IN_APP",
-                orderId: { startsWith: `rc_${userId}_` },
-                approvedAt: { gte: new Date(approvedAt.getTime() - 30 * 60 * 1000) },
-            },
-            orderBy: { approvedAt: "asc" },
-            select: { id: true },
-        });
-        if (fallback) {
-            await tx.payment.update({
-                where: { id: fallback.id },
-                data: { orderId: transactionId, ...(isSandbox && { isTest: true }) },
-            });
-            return;
-        }
-
-        await tx.payment.create({
-            data: {
-                orderId: transactionId,
-                userId: userId,
-                orderName: productInfo.name,
-                amount: productInfo.price,
-                status: "PAID",
-                method: "IN_APP",
-                approvedAt,
-                isTest: isSandbox,
-            },
-        });
+async function handleInitialPurchase(userId: number, planId: string, event: any) {
+    const transactionId = String(event.transaction_id);
+    const purchasedAt = new Date(event.purchased_at_ms || Date.now());
+    const isTicket = IN_APP_PRODUCTS[planId].type === "COURSE_TICKET";
+    const courseId = isTicket
+        ? await ticketCourseId(userId, planId, event.subscriber_attributes?.pending_course_id?.value, purchasedAt)
+        : null;
+    const result = await grantPurchase({
+        userId,
+        planId,
+        courseId,
+        transactionId,
+        purchasedAt,
+        expiresAt: eventExpiration(event), // 없으면 지금+30일
+        isSandbox: event.environment === "SANDBOX",
     });
+    console.log("[RevenueCat Webhook] 구매 처리:", result, { userId, planId, courseId });
+    if ((isTicket && !courseId && result === "granted") || result === "other-user") {
+        // 앱 confirm이 코스를 채우면 해결됨. 안 오면 결제만 있고 이용권이 없는 상태라 사람이 확인해야 함
+        captureApiError(new Error(`[RevenueCat Webhook] ${result === "other-user" ? "다른 계정에 이미 쓰인 결제" : "열람권을 쓸 코스를 모름"} — 확인 필요: userId=${userId}, transaction=${transactionId}`));
+    }
 }
 
 /**
@@ -220,7 +143,7 @@ async function handleInitialPurchase(
  */
 async function handleRenewal(
     userId: number,
-    productInfo: { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number },
+    productInfo: InAppProduct,
     event: any,
 ) {
     if (productInfo.type !== "SUBSCRIPTION" || !productInfo.tier) {
@@ -279,7 +202,7 @@ async function handleRenewal(
  */
 async function handleExpiration(
     userId: number,
-    productInfo: { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number },
+    productInfo: InAppProduct,
     event: any,
 ) {
     if (productInfo.type !== "SUBSCRIPTION") return;
@@ -341,7 +264,7 @@ async function handleCancellation(userId: number, event: any) {
  */
 async function handleUncancellation(
     userId: number,
-    productInfo: { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number },
+    productInfo: InAppProduct,
     event: any,
 ) {
     if (productInfo.type !== "SUBSCRIPTION" || !productInfo.tier) {
@@ -362,7 +285,7 @@ async function handleUncancellation(
  */
 async function handleRefund(
     userId: number,
-    productInfo: { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number },
+    productInfo: InAppProduct,
     event: any,
 ) {
     // 🟢 transaction_id로 결제 기록 찾기

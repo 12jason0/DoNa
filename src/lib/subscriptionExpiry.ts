@@ -15,7 +15,15 @@ export type RcSubscriber = {
             expires_date?: string | null;
             grace_period_expires_date?: string | null;
             refunded_at?: string | null;
+            purchase_date?: string | null;
+            store_transaction_id?: string | number | null;
+            is_sandbox?: boolean;
         }
+    >;
+    /** 단건 열람권 */
+    non_subscriptions?: Record<
+        string,
+        { id?: string; store_transaction_id?: string | number | null; purchase_date?: string | null; is_sandbox?: boolean }[]
     >;
 };
 
@@ -44,6 +52,7 @@ export async function fetchRevenueCatSubscriber(appUserId: string): Promise<RcSu
         const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(appUserId)}`, {
             headers: { Authorization: `Bearer ${key}` },
             cache: "no-store",
+            signal: AbortSignal.timeout(6000),
         });
         if (!res.ok) return null;
         const body = await res.json();

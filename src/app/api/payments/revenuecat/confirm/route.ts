@@ -1,194 +1,88 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidateTag } from "next/cache";
 import prisma from "@/lib/db";
-import { Prisma } from "@prisma/client";
 import { resolveUserId } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
+import { fetchRevenueCatSubscriber } from "@/lib/subscriptionExpiry";
+import { findPurchases, grantPurchase, IN_APP_PRODUCTS, type GrantResult } from "@/lib/inAppPurchase";
 
 export const dynamic = "force-dynamic";
 
-// 🟢 [IN-APP PURCHASE]: RevenueCat Product ID → plan.id 매핑
-const REVENUECAT_TO_PLAN_ID: Record<string, string> = {
-    "kr.io.dona.course_basic": "ticket_basic",
-    "kr.io.dona.course_premium": "ticket_premium",
-    "kr.io.dona.ai_basic_monthly": "sub_basic",
-    "kr.io.dona.premium_monthly": "sub_premium",
-};
+const fail = (status: number, error: string, retryable = false) =>
+    NextResponse.json({ error, retryable }, { status, ...(retryable && { headers: { "Retry-After": "5" } }) });
 
-const PRODUCT_MAPPING: Record<
-    string,
-    { type: "COURSE_TICKET" | "SUBSCRIPTION"; value: number; name: string; tier?: "BASIC" | "PREMIUM"; price: number }
-> = {
-    ticket_basic: { type: "COURSE_TICKET", value: 1, name: "BASIC 코스 열람권", tier: "BASIC", price: 990 },
-    ticket_premium: { type: "COURSE_TICKET", value: 1, name: "PREMIUM 코스 열람권", tier: "PREMIUM", price: 1990 },
-    sub_basic: { type: "SUBSCRIPTION", value: 30, name: "베이직 구독", tier: "BASIC", price: 4900 },
-    sub_premium: { type: "SUBSCRIPTION", value: 30, name: "프리미엄 구독", tier: "PREMIUM", price: 9900 },
-};
-
+/**
+ * 앱 결제 직후 호출. 앱이 보낸 결제 정보는 믿지 않고, RevenueCat 서버에서 로그인한 본인의 구매를 확인한 뒤에만 지급.
+ * 여기서 실패해도 웹훅(/api/webhooks/revenuecat)이 같은 규칙으로 지급함.
+ * 성공 응답 모양(success, message, subscriptionTier, courseId)은 스토어에 나간 앱이 쓰므로 유지
+ */
 export async function POST(request: NextRequest) {
     try {
-        // 🟢 서버 세션 검증
         const userId = await resolveUserId(request);
-        if (!userId) {
-            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+        const body = await request.json().catch(() => ({}));
+        const planId = String(body?.planId ?? "");
+        const clientTransactionId = body?.transactionId ? String(body.transactionId) : null;
+        if (!Object.hasOwn(IN_APP_PRODUCTS, planId)) return fail(400, "Invalid product");
+        const isTicket = IN_APP_PRODUCTS[planId].type === "COURSE_TICKET";
+
+        // 열람권: 어느 코스에 쓸지는 서버가 만든 intent 기준 (body의 courseId는 안 씀)
+        // 완료·만료된 intent도 받음 — 실제 구매는 아래에서 확인하고, 앱이 다시 보내도 같은 결과가 나오게
+        let courseId: number | null = null;
+        const intentId = body?.intentId ? String(body.intentId) : null;
+        if (isTicket) {
+            if (!intentId) return fail(400, "intentId required for course ticket");
+            const intent = await prisma.unlockIntent.findUnique({ where: { id: intentId } });
+            if (!intent || intent.userId !== userId) return fail(400, "Invalid or expired intent");
+            if (intent.planId !== planId) return fail(400, "Intent plan mismatch");
+            courseId = intent.courseId;
         }
 
-        const body = await request.json();
-        const { planId, planType, transactionId, customerInfo, intentId, courseId } = body;
+        // 스토어에 나간 앱은 재시도를 안 하므로 서버에서 한 번 더 시도 (앱 제한 20초 안)
+        const subscriber = (await fetchRevenueCatSubscriber(String(userId))) ?? (await fetchRevenueCatSubscriber(String(userId)));
+        if (!subscriber) {
+            captureApiError(new Error("[RevenueCat Confirm] 조회 실패 — 지급 보류, 웹훅이 처리해야 함"), { userId, planId });
+            return fail(503, "결제를 확인하는 중이에요. 잠시 후 다시 시도해주세요.", true);
+        }
+        let purchases = findPurchases(subscriber, planId, clientTransactionId);
 
-        const productInfo = PRODUCT_MAPPING[planId];
-        if (!productInfo) {
-            return NextResponse.json({ error: "Invalid product" }, { status: 400 });
+        // 앱이 RevenueCat 로그인에 실패한 채 결제한 경우: 그 기기의 익명 ID(추측 불가능한 값)로 산 거래를 확인
+        const anonymousId = String(body?.customerInfo?.originalAppUserId ?? "");
+        if (!purchases.length && clientTransactionId && anonymousId.startsWith("$RCAnonymousID:")) {
+            const anonymous = await fetchRevenueCatSubscriber(anonymousId);
+            if (!anonymous) return fail(503, "결제를 확인하는 중이에요. 잠시 후 다시 시도해주세요.", true);
+            purchases = findPurchases(anonymous, planId, clientTransactionId).filter((p) => p.transactionId === clientTransactionId);
+        }
+        if (!purchases.length) {
+            console.warn("[RevenueCat Confirm] 본인 구매를 찾지 못함", { userId, planId });
+            return fail(403, "결제 내역을 확인할 수 없습니다.");
         }
 
-        // 🟢 COURSE_TICKET은 intentId 필수
-        let unlockCourseId: number | null = null;
-        if (productInfo.type === "COURSE_TICKET") {
-            if (!intentId) {
-                return NextResponse.json({ error: "intentId required for course ticket" }, { status: 400 });
-            }
-            const intent = await (prisma as any).unlockIntent.findUnique({
-                where: { id: intentId },
-            });
-            if (!intent || intent.userId !== userId || intent.status !== "PENDING") {
-                return NextResponse.json({ error: "Invalid or expired intent" }, { status: 400 });
-            }
-            if (intent.expiresAt && intent.expiresAt < new Date()) {
-                return NextResponse.json({ error: "Intent expired" }, { status: 410 });
-            }
-            if (intent.planId !== planId) {
-                return NextResponse.json({ error: "Intent plan mismatch" }, { status: 400 });
-            }
-            unlockCourseId = intent.courseId;
+        // 거래 ID를 안 보내는 구버전 앱은 후보가 여럿일 수 있어, 아직 안 쓴 결제가 나올 때까지 확인
+        let result: GrantResult = "other-course";
+        for (const p of purchases) {
+            result = await grantPurchase({ ...p, userId, planId, courseId });
+            if (result === "granted" || result === "already") break;
+        }
+        if (result !== "granted" && result !== "already") {
+            console.warn("[RevenueCat Confirm] 이미 쓰인 결제:", result, { userId, planId });
+            return fail(409, "이미 사용된 결제입니다.");
         }
 
-        // 🟢 중복 처리 방지: orderId 기준으로 확인 (status 무관)
-        const orderId = transactionId?.toString() || `rc_${userId}_${Date.now()}`;
-        const existingPayment = await prisma.payment.findUnique({
-            where: {
-                orderId: orderId,
-            },
-        });
+        if (intentId && isTicket) await prisma.unlockIntent.update({ where: { id: intentId }, data: { status: "COMPLETED" } });
+        if (courseId != null) (revalidateTag as Function)("course-user-permission");
 
-        if (existingPayment) {
-            // 이미 처리된 결제 (webhook이 먼저 처리한 경우)
-            const user = await prisma.user.findUnique({
-                where: { id: userId },
-                select: { subscriptionTier: true }
-            });
-
-            if (existingPayment.status !== "PAID") {
-                await prisma.payment.update({
-                    where: { id: existingPayment.id },
-                    data: { status: "PAID" },
-                });
-            }
-
-            // webhook이 pending_course_id 없이 처리한 경우 CourseUnlock이 없을 수 있으므로 여기서도 생성
-            if (productInfo.type === "COURSE_TICKET" && unlockCourseId) {
-                await (prisma as any).courseUnlock.createMany({
-                    data: [{ userId, courseId: unlockCourseId }],
-                    skipDuplicates: true,
-                });
-                await (prisma as any).unlockIntent.update({ where: { id: intentId }, data: { status: "COMPLETED" } });
-            }
-
-            if (unlockCourseId != null) {
-                (revalidateTag as Function)("course-user-permission");
-            }
-
-            const resPayload: Record<string, unknown> = {
-                success: true,
-                message: "Already processed",
-                subscriptionTier: user?.subscriptionTier,
-            };
-            if (unlockCourseId != null) resPayload.courseId = unlockCourseId;
-            return NextResponse.json(resPayload);
-        }
-
-        // 🟢 코스 열람권/구독 지급
-        const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-            if (productInfo.type === "COURSE_TICKET" && unlockCourseId) {
-                // createMany + skipDuplicates: 웹훅이 이미 생성한 경우 P2002 없이 무시
-                await (tx as any).courseUnlock.createMany({
-                    data: [{ userId, courseId: unlockCourseId }],
-                    skipDuplicates: true,
-                });
-                await (tx as any).unlockIntent.update({
-                    where: { id: intentId },
-                    data: { status: "COMPLETED" },
-                });
-            } else if (productInfo.type === "SUBSCRIPTION" && productInfo.tier) {
-                const now = new Date();
-                const expireDate = new Date(now);
-                expireDate.setDate(expireDate.getDate() + productInfo.value);
-
-                await tx.user.update({
-                    where: { id: userId },
-                    data: {
-                        subscriptionTier: productInfo.tier,
-                        subscriptionExpiresAt: expireDate,
-                        isAutoRenewal: true,
-                    },
-                });
-            }
-
-            // 결제 기록 저장 (unique constraint 오류 대비)
-            try {
-                await tx.payment.create({
-                    data: {
-                        orderId: orderId,
-                        userId: userId,
-                        orderName: productInfo.name,
-                        amount: productInfo.price,
-                        status: "PAID",
-                        method: "IN_APP",
-                        approvedAt: new Date(),
-                    },
-                });
-            } catch (createError: any) {
-                    captureApiError(createError);
-                // unique constraint 오류인 경우 (race condition 대비)
-                if (createError?.code === "P2002" && createError?.meta?.target?.includes("order_id")) {
-                    console.warn("[RevenueCat Confirm] Payment record already exists:", orderId);
-                    // 이미 존재하는 경우 무시하고 진행
-                } else {
-                    throw createError; // 다른 오류는 다시 throw
-                }
-            }
-
-            // COURSE_TICKET / SUBSCRIPTION 구분 없이 항상 최신 유저 정보 반환
-            const updatedUser = await tx.user.findUnique({
-                where: { id: userId },
-                select: {
-                    subscriptionTier: true,
-                    subscriptionExpiresAt: true,
-                },
-            });
-
-            return updatedUser;
-        });
-
-        // 🟢 코스 잠금 해제 시 캐시 즉시 무효화
-        if (unlockCourseId != null) {
-            (revalidateTag as Function)("course-user-permission");
-        }
-
-        console.log("[RevenueCat Confirm] 열람권/구독 지급 완료:", {
-            userId,
-            planId,
-            subscriptionTier: result?.subscriptionTier,
-        });
-
-        const resPayload: Record<string, unknown> = {
+        const user = await prisma.user.findUnique({ where: { id: userId }, select: { subscriptionTier: true } });
+        return NextResponse.json({
             success: true,
-            subscriptionTier: result?.subscriptionTier,
-        };
-        if (unlockCourseId != null) resPayload.courseId = unlockCourseId;
-        return NextResponse.json(resPayload);
-    } catch (error: any) {
+            ...(result === "already" && { message: "Already processed" }),
+            subscriptionTier: user?.subscriptionTier,
+            ...(courseId != null && { courseId }),
+        });
+    } catch (error) {
         captureApiError(error);
         console.error("[RevenueCat Confirm] Error:", error);
-        return NextResponse.json({ error: error?.message || "Internal server error" }, { status: 500 });
+        return fail(500, "Internal server error", true);
     }
 }

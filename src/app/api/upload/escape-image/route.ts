@@ -2,19 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join, dirname } from "path";
 import { fromBuffer } from "file-type";
+import { resolveUserId } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 
 export const runtime = "nodejs";
 
 const ALLOWED_IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_BYTES = 10 * 1024 * 1024; // 10MB
 
 export async function POST(request: NextRequest) {
     try {
+        if (!(await resolveUserId(request))) {
+            return NextResponse.json({ error: "로그인이 필요합니다." }, { status: 401 });
+        }
         const formData = await request.formData();
         const raw = (formData as unknown as { get(name: string): File | FormDataEntryValue | null }).get("image");
         const file = raw instanceof File ? raw : null;
         if (!file) {
             return NextResponse.json({ error: "이미지 파일이 필요합니다." }, { status: 400 });
+        }
+
+        if (file.size > MAX_BYTES) {
+            return NextResponse.json({ error: "최대 10MB까지 업로드 가능합니다." }, { status: 413 });
         }
 
         const bytes = await file.arrayBuffer();

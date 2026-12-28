@@ -5,24 +5,23 @@ import { resolveUserId } from "@/lib/auth";
 import { randomBytes } from "crypto";
 import prisma from "@/lib/db";
 import { fromBuffer } from "file-type";
-import { checkRateLimit, getIdentifierFromRequest } from "@/lib/rateLimit";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { captureApiError } from "@/lib/sentry";
 
 export const runtime = "nodejs";
 
 const ALLOWED_IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-/** 리뷰/나만의 추억 업로드: 파일당 최대 10MB. 탈출방 등 기타는 50MB */
-const MAX_BYTES_REVIEW_MEMORY = 10 * 1024 * 1024;
-const MAX_BYTES_DEFAULT = 50 * 1024 * 1024;
+const MAX_BYTES = 10 * 1024 * 1024; // 파일당 10MB
 
 export async function POST(request: NextRequest) {
     console.log("[/api/upload] Received a request."); // 로그 추가
 
     try {
-        // 🟢 Rate limiting: 분당 30회 (IP 또는 userId 기준)
-        const authUserId = await resolveUserId(request);
-        const identifier = authUserId ? String(authUserId) : getIdentifierFromRequest(request);
-        const rl = await checkRateLimit("upload", identifier);
+        const userId = await resolveUserId(request);
+        if (!userId) return NextResponse.json({ message: "로그인이 필요합니다.", error: "로그인이 필요합니다." }, { status: 401 });
+
+        // 🟢 Rate limiting: 분당 30회
+        const rl = await checkRateLimit("upload", String(userId));
         if (!rl.success) {
             return NextResponse.json(
                 { message: "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요." },
@@ -48,12 +47,10 @@ export async function POST(request: NextRequest) {
         // 타입, userId, courseId/escapeId 파라미터 가져오기
         const typeValue = (form as any).get("type") as FormDataEntryValue | null;
         const type = typeValue instanceof File ? null : typeValue?.toString() || null; // "review" or "escape"
-        const userIdValue = (form as any).get("userId") as FormDataEntryValue | null;
-        const userId = await resolveUserId(request) || (userIdValue instanceof File ? null : userIdValue?.toString() || null);
         const courseIdValue = (form as any).get("courseId") as FormDataEntryValue | null;
-        const courseId = courseIdValue instanceof File ? null : courseIdValue?.toString() || null;
+        const courseId = courseIdValue instanceof File ? null : courseIdValue?.toString().replace(/[^\w-]/g, "") || null;
         const escapeIdValue = (form as any).get("escapeId") as FormDataEntryValue | null;
-        const escapeId = escapeIdValue instanceof File ? null : escapeIdValue?.toString() || null;
+        const escapeId = escapeIdValue instanceof File ? null : escapeIdValue?.toString().replace(/[^\w-]/g, "") || null;
 
         // 타입이 지정된 경우 필수 파라미터 검증
         if (type === "review") {
@@ -63,17 +60,10 @@ export async function POST(request: NextRequest) {
                     { status: 400 }
                 );
             }
-        } else if (type === "memory") {
-            if (!userId) {
-                return NextResponse.json(
-                    { message: "개인 추억 업로드에는 userId가 필요합니다." },
-                    { status: 400 }
-                );
-            }
         } else if (type === "escape") {
-            if (!userId || !escapeId) {
+            if (!escapeId) {
                 return NextResponse.json(
-                    { message: "탈출방 업로드에는 userId와 escapeId가 필요합니다." },
+                    { message: "탈출방 업로드에는 escapeId가 필요합니다." },
                     { status: 400 }
                 );
             }
@@ -112,13 +102,10 @@ export async function POST(request: NextRequest) {
             }
         }
 
-        // 🟢 파일 용량 제한: 리뷰/나만의 추억 10MB, 기타 50MB
-        const maxBytes = type === "review" || type === "memory" ? MAX_BYTES_REVIEW_MEMORY : MAX_BYTES_DEFAULT;
         for (const file of files) {
-            if (file.size > maxBytes) {
-                const maxMB = maxBytes === MAX_BYTES_REVIEW_MEMORY ? 10 : 50;
+            if (file.size > MAX_BYTES) {
                 return NextResponse.json(
-                    { message: `파일 크기가 너무 큽니다. 최대 ${maxMB}MB까지 업로드 가능합니다. (${file.name})` },
+                    { message: `파일 크기가 너무 큽니다. 최대 10MB까지 업로드 가능합니다. (${file.name})` },
                     { status: 413 }
                 );
             }

@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
         const cId = Number(courseId);
         const sourceValue = source === "ai_recommendation" ? "ai_recommendation" : "general";
 
-        // 🟢 [상업적 로직] 트랜잭션으로 저장과 잠금 해제를 동시에 처리
+        // 저장만 함. 이용권은 결제(인앱·토스)나 관리자 처리로만 생김
         const result = await prisma.$transaction(async (tx) => {
             // 1. 이미 저장되어 있는지 확인 (SavedCourse에는 userId+courseId 복합 unique 없음 → findFirst 사용)
             const existingSave = await tx.savedCourse.findFirst({
@@ -119,30 +119,15 @@ export async function POST(req: NextRequest) {
                 });
             }
 
-            // 2. 🟢 CourseUnlock 테이블에 권한 기록 (이미 있으면 무시)
-            await (tx as any).courseUnlock.upsert({
-                where: {
-                    userId_courseId: {
-                        userId: uId,
-                        courseId: cId,
-                    },
-                },
-                update: {}, // 이미 있다면 업데이트할 내용은 없음
-                create: {
-                    userId: uId,
-                    courseId: cId,
-                },
-            });
-
             return savedCourse;
         });
         return NextResponse.json({
-            message: "코스가 저장되었으며 권한이 부여되었습니다.",
+            message: "코스가 저장되었습니다.",
             savedCourse: result,
         });
     } catch (error) {
             captureApiError(error);
-        console.error("Failed to save and unlock course:", error);
+        console.error("Failed to save course:", error);
         return NextResponse.json({ error: "처리 중 오류가 발생했습니다." }, { status: 500 });
     }
 }

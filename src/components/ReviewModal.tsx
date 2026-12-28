@@ -17,9 +17,11 @@ interface ReviewModalProps {
     placeId?: number;
     courseName?: string;
     placeName?: string;
+    /** 비로그인일 때만 넘김: 사진을 고르기 전에 로그인 창을 띄움 (업로드는 로그인 필수) */
+    onLoginRequired?: () => void;
 }
 
-export default function ReviewModal({ isOpen, onClose, courseId, placeId, courseName, placeName }: ReviewModalProps) {
+export default function ReviewModal({ isOpen, onClose, courseId, placeId, courseName, placeName, onLoginRequired }: ReviewModalProps) {
     const { t, isLocaleReady } = useLocale();
     const [rating, setRating] = useState(5);
     const [content, setContent] = useState("");
@@ -265,7 +267,7 @@ export default function ReviewModal({ isOpen, onClose, courseId, placeId, course
                                 {images.length < 5 && (
                                     <button
                                         type="button"
-                                        onClick={() => fileInputRef.current?.click()}
+                                        onClick={() => (onLoginRequired ? onLoginRequired() : fileInputRef.current?.click())}
                                         disabled={uploadingImages}
                                         className="w-full py-3 border-2 border-dashed border-gray-300 dark:border-zinc-600 rounded-xl hover:border-gray-400 dark:hover:border-zinc-500 flex items-center justify-center gap-2 text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300 disabled:opacity-50"
                                     >

@@ -27,6 +27,7 @@ ADMIN_JWT_SECRET=관리자_전용_JWT_시크릿
 ADMIN_PASSWORD=관리자_페이지_비밀번호
 AES_ENCRYPTION_KEY=AES_암호화_키
 CRON_SECRET=크론_잡_인증_시크릿
+TELEGRAM_WEBHOOK_SECRET=setWebhook의_secret_token과_같은_값 # 없으면 텔레그램 웹훅이 모두 거부됨
 ```
 
 ---
@@ -83,6 +84,9 @@ TOSS_SECRET_KEY_GENERAL=test_sk_...또는_live_sk_...
 
 # RevenueCat 웹훅 검증
 REVENUECAT_WEBHOOK_SECRET=your_webhook_secret
+
+# RevenueCat 서버 조회용 비밀 키 (결제 확인·구독 만료 점검). 없으면 앱 결제 확인이 503
+REVENUECAT_SECRET_API_KEY=sk_...
 ```
 
 ---

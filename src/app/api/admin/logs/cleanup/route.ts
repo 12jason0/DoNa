@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { requireAdminOrCron } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 
 /**
@@ -10,13 +11,9 @@ import { captureApiError } from "@/lib/sentry";
  * 예: 매일 자정에 실행
  */
 export async function POST(request: NextRequest) {
+    const denied = await requireAdminOrCron(request);
+    if (denied) return denied;
     try {
-        // 보안: 관리자만 실행 가능하도록 인증 추가 (필요시)
-        // const authHeader = request.headers.get("authorization");
-        // if (authHeader !== `Bearer ${process.env.CLEANUP_API_KEY}`) {
-        //     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        // }
-
         const sixMonthsAgo = new Date();
         sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
@@ -64,6 +61,8 @@ export async function POST(request: NextRequest) {
  * 현재 보관 중인 로그 개수 확인용 GET 엔드포인트
  */
 export async function GET(request: NextRequest) {
+    const denied = await requireAdminOrCron(request);
+    if (denied) return denied;
     try {
         const sixMonthsAgo = new Date();
         sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { requireAdminOrCron } from "@/lib/auth";
 import { captureApiError } from "@/lib/sentry";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,8 @@ type RecomputeBody = {
 };
 
 export async function POST(request: NextRequest) {
+    const denied = await requireAdminOrCron(request);
+    if (denied) return denied;
     try {
         const body = (await request.json().catch(() => ({}))) as RecomputeBody;
         const userId = Number.isFinite(Number(body?.userId)) ? Number(body?.userId) : undefined;

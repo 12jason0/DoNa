@@ -3184,6 +3184,15 @@ export default function CourseDetailClient({
                 onClose={() => setShowReviewModal(false)}
                 courseId={parseInt(courseId)}
                 courseName={translatedTitle || courseData.title}
+                onLoginRequired={
+                    isLoggedIn === false
+                        ? () => {
+                              setShowReviewModal(false); // 쓰던 내용은 창을 다시 열면 그대로 있음
+                              setLoginModalPreset("courseDetail");
+                              setShowLoginModal(true);
+                          }
+                        : undefined
+                }
             />
             {/* 🟢 [IN-APP PURCHASE]: 모바일 앱에서만 표시 (TicketPlans 컴포넌트 내부에서도 체크) */}
             {showSubscriptionModal && (
